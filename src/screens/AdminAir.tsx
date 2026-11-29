@@ -23,6 +23,13 @@ const PARTS: [keyof Names, string][] = [
 ]
 // Strong colours that keep white text readable on buttons.
 const SWATCHES = ['#1f2bff', '#e10600', '#0a0a0a', '#ff5a00', '#00873e', '#7a1fff']
+// New Year set: red, fir green, gold, frosty blue
+const WINTER_SWATCHES = [
+  ['#c8102e', 'Красный'],
+  ['#0f6b4a', 'Ёлочный зелёный'],
+  ['#d4a017', 'Золото'],
+  ['#7fb8e6', 'Морозный голубой'],
+]
 const DAYS = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС']
 const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const toMinute = (t: string) => {
@@ -161,6 +168,12 @@ export function AdminAir() {
           <label className="admin-air__custom" aria-label="Свой цвет">
             <input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} onBlur={(e) => saveAccent(e.target.value)} />
           </label>
+        </div>
+        <p className="admin-air__hint">Новогодние</p>
+        <div className="admin-air__swatches">
+          {WINTER_SWATCHES.map(([c, name]) => (
+            <button key={c} type="button" aria-label={name} title={name} className={c === accent ? 'is-on' : ''} style={{ background: c }} onClick={() => saveAccent(c)} />
+          ))}
         </div>
         {note.accent && <p className="admin-air__note">{note.accent}</p>}
       </div>
