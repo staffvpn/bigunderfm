@@ -43,7 +43,7 @@ canvas.snow{position:absolute;inset:0;pointer-events:none;z-index:3}
   <div class="info">
     <div class="tag"><i></i><span id="tagtxt">КИНО В ЭФИРЕ · 31 ДЕКАБРЯ</span></div>
     <h2>Ирония судьбы,<br>или С лёгким паром!</h2>
-    <h3 id="part">1 серия · Эльдар Рязанов, 1975</h3>
+    <h3 id="part">Эльдар Рязанов, 1975</h3>
     <div class="bar"><b id="prog" style="width:0%"></b></div>
     <div class="times"><span id="el">0:00:00</span><span id="tot">3:04:00</span></div>
   </div>
@@ -55,21 +55,23 @@ canvas.snow{position:absolute;inset:0;pointer-events:none;z-index:3}
 <button class="switch" id="sw">ПОКАЗАТЬ ОТСЧЁТ</button>
 <script>
 // Official player (RUTUBE). Two parts, everyone is synced to the same minute.
-const PARTS=[{id:'2d0899d6388926b7caa66a09e9073572',dur:5992,name:'1 серия'},{id:null,dur:5049,name:'2 серия'}]
-const TOTAL=PARTS[0].dur+PARTS[1].dur
+// VK Video: the whole film in one video
+const PARTS=[{vk:{oid:'-20286388',id:'456239938'},dur:11040,name:'Фильм целиком'}]
+const TOTAL=PARTS.reduce((a,p)=>a+p.dur,0)
 // Preview: the session started at the top of the current hour, as if it is on air now
 const now0=new Date();const START=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate(),now0.getHours(),0,0).getTime()
 const q=new URLSearchParams(location.search);let mode=q.get('state')==='soon'?'soon':'live'
 const fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')}
 const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
 let loaded=null
-function mount(){const el=(Date.now()-START)/1000;let p=0,off=el;if(off>=PARTS[0].dur){p=1;off-=PARTS[0].dur}
+function mount(){const el=(Date.now()-START)/1000;let p=0,off=el;while(p<PARTS.length-1&&off>=PARTS[p].dur){off-=PARTS[p].dur;p++}
   if(loaded===p)return;loaded=p
-  if(!PARTS[p].id){document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('part').textContent=PARTS[p].name+' · ссылка ещё не добавлена';return}
+  if(!PARTS[p].id&&!PARTS[p].vk){document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('part').textContent=PARTS[p].name+' · ссылка ещё не добавлена';return}
   const f=document.createElement('iframe');f.allow='autoplay; fullscreen; picture-in-picture';f.allowFullscreen=true
-  f.src=`https://rutube.ru/play/embed/${PARTS[p].id}/?t=${Math.floor(off)}&autoplay=1`
+  const o=Math.floor(off),hh=Math.floor(o/3600),mm=Math.floor(o%3600/60),ss=o%60
+  f.src=PARTS[p].vk?`https://vkvideo.ru/video_ext.php?oid=${PARTS[p].vk.oid}&id=${PARTS[p].vk.id}&hd=2&autoplay=1&t=${hh}h${mm}m${ss}s`:`https://rutube.ru/play/embed/${PARTS[p].id}/?t=${o}&autoplay=1`
   document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('screen').prepend(f)
-  document.getElementById('part').textContent=PARTS[p].name+' · Эльдар Рязанов, 1975'}
+  document.getElementById('part').textContent='Эльдар Рязанов, 1975'}
 function tick(){const soon=document.getElementById('soon')
   if(mode==='soon'){soon.style.display='flex';document.querySelectorAll('#screen iframe').forEach(x=>x.remove());loaded=null
     const left=(START+3600e3-Date.now())/1000;document.getElementById('cd').textContent=fmt(left).padStart(8,'0')
