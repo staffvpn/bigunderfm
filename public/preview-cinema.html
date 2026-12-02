@@ -55,7 +55,7 @@ canvas.snow{position:absolute;inset:0;pointer-events:none;z-index:3}
 <button class="switch" id="sw">ПОКАЗАТЬ ОТСЧЁТ</button>
 <script>
 // Official player (RUTUBE). Two parts, everyone is synced to the same minute.
-const PARTS=[{id:'cdc98ab6161792a78934c22df1edc0c5',dur:5991,name:'1 серия'},{id:'3be8de03f9bb1f7173550a2e1dcdd008',dur:5049,name:'2 серия'}]
+const PARTS=[{id:'2d0899d6388926b7caa66a09e9073572',dur:5992,name:'1 серия'},{id:null,dur:5049,name:'2 серия'}]
 const TOTAL=PARTS[0].dur+PARTS[1].dur
 // Preview: the session started at the top of the current hour, as if it is on air now
 const now0=new Date();const START=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate(),now0.getHours(),0,0).getTime()
@@ -65,6 +65,7 @@ const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padS
 let loaded=null
 function mount(){const el=(Date.now()-START)/1000;let p=0,off=el;if(off>=PARTS[0].dur){p=1;off-=PARTS[0].dur}
   if(loaded===p)return;loaded=p
+  if(!PARTS[p].id){document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('part').textContent=PARTS[p].name+' · ссылка ещё не добавлена';return}
   const f=document.createElement('iframe');f.allow='autoplay; fullscreen; picture-in-picture';f.allowFullscreen=true
   f.src=`https://rutube.ru/play/embed/${PARTS[p].id}/?t=${Math.floor(off)}&autoplay=1`
   document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('screen').prepend(f)
