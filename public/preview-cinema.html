@@ -1,0 +1,91 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BIGUNDER FM · Кино в эфире</title>
+<style>
+@font-face{font-family:L;font-weight:800;src:url(/fonts/labil-900.woff2);unicode-range:U+0000-00FF,U+2014}
+@font-face{font-family:L;font-weight:500;src:url(/fonts/labil-500.woff2);unicode-range:U+0000-00FF,U+2014}
+@font-face{font-family:L;font-weight:800;src:url(/fonts/onest-cyrillic-800-normal.woff2);unicode-range:U+0400-04FF}
+@font-face{font-family:L;font-weight:500;src:url(/fonts/onest-cyrillic-500-normal.woff2);unicode-range:U+0400-04FF}
+:root{--a:#7fb8e6}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:#000;font-family:L,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.app{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;background:#fff}
+.top{background:#000;color:#fff;padding:14px 16px 12px;position:relative;overflow:hidden}
+.top h1{margin:0;font:800 26px/1 L;letter-spacing:-.5px}
+.top p{margin:4px 0 0;font:800 13px L;letter-spacing:.3px;opacity:.9}
+.screen{position:relative;background:#000;aspect-ratio:4/3;overflow:hidden}
+.screen iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.soon{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;color:#fff;text-align:center;padding:20px;background:#000}
+.soon .k{font:800 12px L;letter-spacing:2px;opacity:.7}
+.soon .t{font:800 56px/1 L;letter-spacing:-1px;margin:14px 0 10px;font-variant-numeric:tabular-nums}
+.soon .s{font:500 15px L;opacity:.8}
+canvas.snow{position:absolute;inset:0;pointer-events:none;z-index:3}
+.info{padding:14px 16px 12px;border-bottom:1px solid #000}
+.tag{display:flex;align-items:center;gap:8px;font:800 12px L;letter-spacing:.6px}
+.tag i{width:9px;height:9px;background:var(--a);display:inline-block}
+.info h2{margin:8px 0 2px;font:800 30px/1.02 L;letter-spacing:-.6px;text-transform:uppercase}
+.info h3{margin:4px 0 0;font:500 16px L;text-transform:uppercase}
+.bar{height:4px;background:#e6e6e6;margin:14px 0 6px}.bar b{display:block;height:100%;background:#000}
+.times{display:flex;justify-content:space-between;font:500 12px L;font-variant-numeric:tabular-nums}
+.cta{background:var(--a);color:#000;display:flex;justify-content:space-between;align-items:center;padding:20px 16px;font:800 22px L}
+.row{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #000}
+.row div{padding:16px;text-align:center;font:800 14px L}.row div+div{border-left:1px solid #000}
+.next{padding:12px 16px;font:500 12px L;border-bottom:1px solid #000}.next b{font-weight:800;margin-left:8px}
+.nav{margin-top:auto;background:#000;color:#fff;display:grid;grid-template-columns:1fr 1fr;font:800 12px L;text-align:center}
+.nav div{padding:16px 0}.nav div:first-child{border-bottom:3px solid var(--a)}
+.switch{position:fixed;right:10px;bottom:70px;background:#000;color:#fff;font:800 11px L;padding:8px 10px;border:0;opacity:.75}
+</style></head><body>
+<div class="app">
+  <div class="top"><h1>BIGUNDER FM</h1><p>INDEPENDENT HIP-HOP RADIO</p></div>
+  <div class="screen" id="screen">
+    <div class="soon" id="soon"><div class="k">КИНО В ЭФИРЕ</div><div class="t" id="cd">00:00:00</div><div class="s">до начала «Иронии судьбы»</div></div>
+    <canvas class="snow" id="snow"></canvas>
+  </div>
+  <div class="info">
+    <div class="tag"><i></i><span id="tagtxt">КИНО В ЭФИРЕ · 31 ДЕКАБРЯ</span></div>
+    <h2>Ирония судьбы,<br>или С лёгким паром!</h2>
+    <h3 id="part">1 серия · Эльдар Рязанов, 1975</h3>
+    <div class="bar"><b id="prog" style="width:0%"></b></div>
+    <div class="times"><span id="el">0:00:00</span><span id="tot">3:04:00</span></div>
+  </div>
+  <div class="cta"><span id="ctatxt">МУЗЫКА ВЕРНЁТСЯ В 23:04</span></div>
+  <div class="row"><div>&#10052;&nbsp; 12</div><div>СЕТКА &rarr;</div></div>
+  <div class="next">ДАЛЬШЕ<b>BIGUNDER FM · НОВОГОДНИЙ ЭФИР</b></div>
+  <div class="nav"><div>ЭФИР</div><div>СЕТКА</div></div>
+</div>
+<button class="switch" id="sw">ПОКАЗАТЬ ОТСЧЁТ</button>
+<script>
+// Official player (RUTUBE). Two parts, everyone is synced to the same minute.
+const PARTS=[{id:'cdc98ab6161792a78934c22df1edc0c5',dur:5991,name:'1 серия'},{id:'3be8de03f9bb1f7173550a2e1dcdd008',dur:5049,name:'2 серия'}]
+const TOTAL=PARTS[0].dur+PARTS[1].dur
+// Preview: the session started at the top of the current hour, as if it is on air now
+const now0=new Date();const START=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate(),now0.getHours(),0,0).getTime()
+const q=new URLSearchParams(location.search);let mode=q.get('state')==='soon'?'soon':'live'
+const fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')}
+const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
+let loaded=null
+function mount(){const el=(Date.now()-START)/1000;let p=0,off=el;if(off>=PARTS[0].dur){p=1;off-=PARTS[0].dur}
+  if(loaded===p)return;loaded=p
+  const f=document.createElement('iframe');f.allow='autoplay; fullscreen; picture-in-picture';f.allowFullscreen=true
+  f.src=`https://rutube.ru/play/embed/${PARTS[p].id}/?t=${Math.floor(off)}&autoplay=1`
+  document.querySelectorAll('#screen iframe').forEach(x=>x.remove());document.getElementById('screen').prepend(f)
+  document.getElementById('part').textContent=PARTS[p].name+' · Эльдар Рязанов, 1975'}
+function tick(){const soon=document.getElementById('soon')
+  if(mode==='soon'){soon.style.display='flex';document.querySelectorAll('#screen iframe').forEach(x=>x.remove());loaded=null
+    const left=(START+3600e3-Date.now())/1000;document.getElementById('cd').textContent=fmt(left).padStart(8,'0')
+    document.getElementById('tagtxt').textContent='СКОРО В ЭФИРЕ · СЕГОДНЯ В '+hm(new Date(START+3600e3))
+    document.getElementById('ctatxt').textContent='ПОСТАВИТЬ НАПОМИНАНИЕ'
+    document.getElementById('prog').style.width='0%';document.getElementById('el').textContent='0:00:00';return}
+  soon.style.display='none';mount()
+  const el=(Date.now()-START)/1000;document.getElementById('prog').style.width=(el/TOTAL*100)+'%'
+  document.getElementById('el').textContent=fmt(el);document.getElementById('tot').textContent=fmt(TOTAL)
+  document.getElementById('tagtxt').textContent='КИНО В ЭФИРЕ · ИДЁТ СЕЙЧАС'
+  document.getElementById('ctatxt').textContent='МУЗЫКА ВЕРНЁТСЯ В '+hm(new Date(START+TOTAL*1000))}
+document.getElementById('sw').onclick=()=>{mode=mode==='soon'?'live':'soon';document.getElementById('sw').textContent=mode==='soon'?'ПОКАЗАТЬ ФИЛЬМ':'ПОКАЗАТЬ ОТСЧЁТ';tick()}
+tick();setInterval(tick,1000)
+// light snow over the screen
+const c=document.getElementById('snow'),g=c.getContext('2d');let fl=[]
+function rs(){const r=c.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);c.width=r.width*d;c.height=r.height*d;g.setTransform(d,0,0,d,0,0);fl=Array.from({length:Math.round(r.width*r.height/9000)},()=>({x:Math.random()*r.width,y:Math.random()*r.height,r:.8+Math.random()*1.8,v:8+Math.random()*16,w:Math.random()*6}))}
+rs();addEventListener('resize',rs);let lt=performance.now()
+;(function f(t){const dt=Math.min(.05,(t-lt)/1000);lt=t;const r=c.getBoundingClientRect();g.clearRect(0,0,r.width,r.height);g.fillStyle='rgba(255,255,255,.8)'
+for(const p of fl){p.y+=p.v*dt;p.x+=Math.sin(t/1000+p.w)*.15;if(p.y>r.height){p.y=-3;p.x=Math.random()*r.width}g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fill()}requestAnimationFrame(f)})(lt)
+</script></body></html>
