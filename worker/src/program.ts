@@ -2,6 +2,7 @@
 // keeps the on-air log (`program`) planned ahead, and answers "what is on
 // now / next" for the app and the admin tab.
 import type { Env } from './env'
+import { GREET_FROM } from './util'
 import {
   NEW_FOR_MS,
   STATION_UTC_OFFSET_MIN,
@@ -92,12 +93,14 @@ async function loadLibrary(env: Env): Promise<Library> {
     durations.set(r.id, Math.max(1, r.duration_seconds))
     // Announcements air only by timer.
     if (r.kind === 'promo') continue
+    // Listener greetings play like jingles, between tracks, from the start of the season.
+    if (r.kind === 'greeting' && Date.now() < GREET_FROM) continue
     tracks.push({
       id: r.id,
       title: r.title,
       artist: r.artist,
       duration: Math.max(1, r.duration_seconds),
-      kind: r.kind === 'jingle' ? 'jingle' : 'track',
+      kind: r.kind === 'jingle' || r.kind === 'greeting' ? 'jingle' : 'track',
       isHit: r.is_hit === 1,
       createdAt: Date.parse(r.created_at) || 0,
       folderIds: byTrack.get(r.id) ?? [],

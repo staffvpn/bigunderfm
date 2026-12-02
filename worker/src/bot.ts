@@ -1,5 +1,5 @@
 import type { Env } from './env'
-import { audioContentType, buildTrackKey, formatBytes, nowIso, sleep, stripExtension } from './util'
+import { audioContentType, buildTrackKey, formatBytes, GREET_FROM, nowIso, sleep, stripExtension } from './util'
 
 // Telegram bot webhook: /status for admins, and audio upload straight into the library.
 
@@ -13,12 +13,20 @@ interface TelegramAudio {
   file_size?: number
 }
 
+interface TelegramVoice {
+  file_id: string
+  duration: number
+  mime_type?: string
+  file_size?: number
+}
+
 interface TelegramMessage {
   message_id: number
   chat: { id: number }
   from?: { id: number; username?: string; first_name?: string }
   text?: string
   audio?: TelegramAudio
+  voice?: TelegramVoice
   document?: { file_name?: string; mime_type?: string }
 }
 
@@ -248,7 +256,7 @@ const DEMO_HELP =
 async function sendWelcome(env: Env, chatId: number): Promise<void> {
   await callTelegram(env, 'sendMessage', {
     chat_id: chatId,
-    text: 'BIGUNDER FM. Independent Hip-Hop Radio, 24/7.\n\nЖми «Слушать», чтобы открыть эфир.\n\nДелаешь музыку? Отправь /demo, и твой трек может попасть в эфир.',
+    text: 'BIGUNDER FM. Independent Hip-Hop Radio, 24/7.\n\nЖми «Слушать», чтобы открыть эфир.\n\nЗапиши сюда голосовое с новогодним поздравлением, и оно прозвучит в эфире. Подробнее: /greet\n\nДелаешь музыку? Отправь /demo, и твой трек может попасть в эфир.',
     reply_markup: { inline_keyboard: [[{ text: 'Слушать', web_app: { url: 'https://bigunderfm.pages.dev/' } }]] },
   })
 }
@@ -401,7 +409,100 @@ export async function promoteDemoIfLiked(env: Env, trackId: string): Promise<voi
   for (const admin of await adminIds(env)) await sendMessage(env, admin, `Демо ${name} набрало ${DEMO_LIKES} лайков и перешло в ротацию (лежит в «Без папки»).`)
 }
 
+// ---------- New Year voice greetings ----------
+
+const GREET_MIN_SECONDS = 3
+const GREET_MAX_SECONDS = 30
+const GREET_HELP =
+  'Новогодние поздравления в эфире BIGUNDER FM.\n\n' +
+  'Запиши сюда голосовое на 10–30 секунд: кого поздравляешь, откуда ты, чего желаешь. ' +
+  'Команда послушает, и поздравление прозвучит в эфире между треками с 20 декабря до Нового года.\n\n' +
+  'Без мата и рекламы. Одно поздравление в сутки.'
+
+async function processGreeting(env: Env, message: TelegramMessage, voice: TelegramVoice): Promise<void> {
+  const chatId = message.chat.id
+  const from = message.from!
+  if (!voice.duration || voice.duration < GREET_MIN_SECONDS) return void (await sendMessage(env, chatId, 'Слишком коротко. Запиши поздравление на 10–30 секунд.'))
+  if (voice.duration > GREET_MAX_SECONDS) return void (await sendMessage(env, chatId, `Длинновато для эфира: ${voice.duration} сек. Уложись в 30 секунд и пришли ещё раз.`))
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+  const recent = await env.DB.prepare("select 1 as ok from greetings where tg_user_id = ? and created_at > ? and status != 'rejected'")
+    .bind(from.id, dayAgo)
+    .first()
+  if (recent && !(await isAdmin(env, from.id))) return void (await sendMessage(env, chatId, 'Одно поздравление в сутки. Твоё уже у нас, завтра можно ещё.'))
+
+  const fileInfo = await callTelegram(env, 'getFile', { file_id: voice.file_id })
+  const filePath = fileInfo?.result?.file_path
+  if (!filePath) return void (await sendMessage(env, chatId, 'Не получилось забрать голосовое. Попробуй ещё раз.'))
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`)
+  if (!fileRes.ok) return void (await sendMessage(env, chatId, 'Не получилось забрать голосовое. Попробуй ещё раз.'))
+  const bytes = await fileRes.arrayBuffer()
+
+  const trackId = crypto.randomUUID()
+  const key = `greetings/${trackId}.ogg`
+  const name = from.username ? '@' + from.username : (from.first_name || 'слушателя').slice(0, 40)
+  try {
+    await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'audio/ogg' } })
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into tracks (id, title, artist, file_path, duration_seconds, file_size_bytes, created_at, kind) values (?, ?, ?, ?, ?, ?, ?, 'greeting')",
+      ).bind(trackId, `Поздравление ${trackId.slice(0, 8)}`, `Поздравление от ${name}`, key, voice.duration, voice.file_size ?? bytes.byteLength, nowIso()),
+      env.DB.prepare('insert into greetings (track_id, tg_user_id, username, status, created_at) values (?, ?, ?, ?, ?)').bind(
+        trackId,
+        from.id,
+        from.username ?? from.first_name ?? null,
+        'pending',
+        nowIso(),
+      ),
+    ])
+  } catch (err) {
+    console.error('greeting upload failed', err)
+    await env.MEDIA.delete(key).catch(() => {})
+    return void (await sendMessage(env, chatId, 'Что-то сломалось при сохранении. Попробуй ещё раз чуть позже.'))
+  }
+  await sendMessage(env, chatId, 'Поздравление получили. Как только команда послушает, напишем тебе.')
+  for (const admin of await adminIds(env)) {
+    await callTelegram(env, 'sendVoice', {
+      chat_id: admin,
+      voice: voice.file_id,
+      caption: `Новогоднее поздравление от ${name}, ${voice.duration} сек.`,
+      reply_markup: { inline_keyboard: [[{ text: 'В эфир', callback_data: `greet:ok:${trackId}` }, { text: 'Отклонить', callback_data: `greet:no:${trackId}` }]] },
+    })
+  }
+}
+
+async function handleGreetingDecision(env: Env, cb: any): Promise<void> {
+  const answer = (text: string) => callTelegram(env, 'answerCallbackQuery', { callback_query_id: cb.id, text })
+  if (!(await isAdmin(env, cb.from.id))) return void (await answer('Только для админов'))
+  const [, action, trackId] = String(cb.data).split(':')
+  const g = await env.DB.prepare('select g.tg_user_id, g.status, t.file_path from greetings g left join tracks t on t.id = g.track_id where g.track_id = ?')
+    .bind(trackId)
+    .first<{ tg_user_id: number; status: string; file_path: string | null }>()
+  if (!g || g.status !== 'pending') return void (await answer('По этому поздравлению уже решили'))
+  if (action === 'ok') {
+    await env.DB.batch([
+      env.DB.prepare("update greetings set status = 'approved', decided_at = ? where track_id = ?").bind(nowIso(), trackId),
+      env.DB.prepare('insert into playlist_items (id, track_id, position) values (?, ?, ?)').bind(crypto.randomUUID(), trackId, await nextPlaylistPosition(env)),
+    ])
+    await answer('В эфире')
+    const when = Date.now() < GREET_FROM ? ' Поздравления звучат с 20 декабря до Нового года.' : ''
+    await sendMessage(env, g.tg_user_id, `Твоё поздравление взяли в эфир BIGUNDER FM.${when} Слушай радио, оно прозвучит между треками.`)
+  } else {
+    await env.DB.batch([
+      env.DB.prepare("update greetings set status = 'rejected', decided_at = ? where track_id = ?").bind(nowIso(), trackId),
+      env.DB.prepare('delete from tracks where id = ?').bind(trackId),
+    ])
+    if (g.file_path) await env.MEDIA.delete(g.file_path).catch(() => {})
+    await answer('Отклонено')
+    await sendMessage(env, g.tg_user_id, 'Это поздравление в эфир не взяли. Можно записать новое.')
+  }
+  await callTelegram(env, 'editMessageReplyMarkup', { chat_id: cb.message?.chat?.id, message_id: cb.message?.message_id, reply_markup: { inline_keyboard: [] } })
+}
+
 export async function handleBotUpdate(update: any, env: Env): Promise<void> {
+  if (update?.callback_query?.data?.startsWith('greet:')) {
+    await handleGreetingDecision(env, update.callback_query)
+    return
+  }
   if (update?.callback_query?.data?.startsWith('demo:')) {
     await handleDemoDecision(env, update.callback_query)
     return
@@ -411,18 +512,22 @@ export async function handleBotUpdate(update: any, env: Env): Promise<void> {
   if (!(await isAdmin(env, message.from.id))) {
     // Everyone else: the open label. Private chats only.
     if (message.chat.id !== message.from.id) return
-    if (message.audio) await processDemoMessage(env, message, message.audio)
+    if (message.voice) await processGreeting(env, message, message.voice)
+    else if (message.audio) await processDemoMessage(env, message, message.audio)
     else if (message.document?.mime_type?.startsWith('audio/')) await sendMessage(env, message.chat.id, 'Пришли трек как аудио в mp3 или m4a, а не документом.')
     else {
       const text = message.text?.trim() ?? ''
       // "Прислать демо" in the app opens the bot as /start demo; /demo works too.
       if (/^\/start\s+demo\b/.test(text) || /^\/demo\b/.test(text)) await sendMessage(env, message.chat.id, DEMO_HELP)
+      else if (/^\/start\s+greet\b/.test(text) || /^\/greet\b/.test(text)) await sendMessage(env, message.chat.id, GREET_HELP)
       else if (/^\/start\b/.test(text)) await sendWelcome(env, message.chat.id)
     }
     return
   }
 
-  if (message.text?.trim().toLowerCase().split('@')[0] === '/status') {
+  if (message.voice) {
+    await processGreeting(env, message, message.voice)
+  } else if (message.text?.trim().toLowerCase().split('@')[0] === '/status') {
     await sendMessage(env, message.chat.id, await buildStatusText(env))
   } else if (message.audio) {
     await processAudioMessage(env, message, message.audio)

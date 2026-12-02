@@ -85,3 +85,6 @@ export function formatBytes(bytes: number): string {
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} ГБ`
   return `${mb.toFixed(0)} МБ`
 }
+
+// New Year voice greetings air from this moment (20 December, 00:00 Moscow).
+export const GREET_FROM = Date.parse('2026-12-20T00:00:00+03:00')
