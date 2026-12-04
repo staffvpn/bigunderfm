@@ -30,7 +30,23 @@ export interface ProgramView {
   slot: { title: string; label?: string; endsAt: string | null } | null
   nextSlot: { title: string; startsAt: string; show?: boolean } | null
   accent?: string | null
+  cinema?: CinemaSession[]
   items: ProgramItem[]
+}
+
+export interface CinemaSession {
+  title: string
+  subtitle: string
+  startsAt: string
+  endsAt: string
+  vk: { oid: string; id: string }
+}
+
+/** The film on air at this station moment, if any. */
+export function cinemaNow(program: Program | null): CinemaSession | null {
+  if (!program?.cinema?.length) return null
+  const now = stationNow(program)
+  return program.cinema.find((c) => Date.parse(c.startsAt) <= now && now < Date.parse(c.endsAt)) ?? null
 }
 
 export interface Program extends ProgramView {

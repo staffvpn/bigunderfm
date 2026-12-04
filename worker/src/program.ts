@@ -478,7 +478,31 @@ export interface ProgramView {
   slot: { title: string; label: string; endsAt: string | null } | null
   nextSlot: { title: string; startsAt: string; show?: boolean } | null
   accent: string | null
+  /** Film screenings on air soon or right now (radio goes quiet, the film plays in the cover). */
+  cinema: CinemaSession[]
   items: ProgramItem[]
+}
+
+export interface CinemaSession {
+  title: string
+  subtitle: string
+  startsAt: string
+  endsAt: string
+  vk: { oid: string; id: string }
+}
+
+function parseCinema(raw: string | null | undefined, now: number): CinemaSession[] {
+  try {
+    const list = JSON.parse(raw ?? '[]') as { title: string; subtitle?: string; at: string; duration: number; vk: { oid: string; id: string } }[]
+    return list
+      .map((c) => {
+        const start = Date.parse(c.at)
+        return { title: c.title, subtitle: c.subtitle ?? '', startsAt: new Date(start).toISOString(), endsAt: new Date(start + c.duration * 1000).toISOString(), vk: c.vk }
+      })
+      .filter((c) => Date.parse(c.endsAt) > now && Date.parse(c.startsAt) < now + 2 * 86_400_000)
+  } catch {
+    return []
+  }
 }
 
 type ItemRow = {
@@ -630,7 +654,9 @@ export async function programView(env: Env, now: number): Promise<ProgramView> {
       "select f.id from folders f where f.kind = 'show' and exists (select 1 from folder_tracks ft join tracks t on t.id = ft.track_id where ft.folder_id = f.id and t.is_enabled = 1)",
     ).all<{ id: string }>(),
     isVpsUp(env),
-    env.DB.prepare("select (select value from settings where key = 'air_names') as value, (select value from settings where key = 'accent_color') as accent").first<{ value: string | null; accent: string | null }>(),
+    env.DB.prepare(
+      "select (select value from settings where key = 'air_names') as value, (select value from settings where key = 'accent_color') as accent, (select value from settings where key = 'cinema_sessions') as cinema",
+    ).first<{ value: string | null; accent: string | null; cinema: string | null }>(),
   ])
   const slots = slotsRes.results.map(toSlot)
   const filled = new Set(showsRes.results.map((r) => r.id))
@@ -642,6 +668,7 @@ export async function programView(env: Env, now: number): Promise<ProgramView> {
     vpsUp: vps,
     tunnel: null,
     accent: tunnelRow?.accent ?? null,
+    cinema: parseCinema(tunnelRow?.cinema, now),
     slot: slot ? { title: slot.title, label: airLabel(slot, parseAirNames(tunnelRow?.value ?? undefined), now), endsAt: change ? new Date(change.at).toISOString() : null } : null,
     nextSlot: change?.slot ? { title: change.slot.title, startsAt: new Date(change.at).toISOString(), show: change.slot.folderId.startsWith('show-') } : null,
     items: items.map((r) => ({

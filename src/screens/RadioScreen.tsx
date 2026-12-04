@@ -13,7 +13,7 @@ import { Socials } from '../components/Socials'
 import { Snow } from '../components/Snow'
 import { CrookedText } from '../components/CrookedText'
 import { fetchPlaylist, fetchUpNextFilePath, toPlaylistTracks, type PlaylistEntry } from '../lib/tracks'
-import { afterItem, fetchProgram, isLeftBehind, stationNow, tuneIn, type Program, type ProgramItem, type TuneIn } from '../lib/program'
+import { afterItem, cinemaNow, fetchProgram, isLeftBehind, stationNow, tuneIn, type CinemaSession, type Program, type ProgramItem, type TuneIn } from '../lib/program'
 
 // Real, always-on broadcast — Icecast (distribution) + Liquidsoap
 // (scheduling/encoding) running on a dedicated VPS, streaming the shared
@@ -273,6 +273,33 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
     }
     return fresh ?? programRef.current
   }
+
+  // Film on air: the radio goes quiet and the film plays in place of the cover.
+  // Checked every few seconds against the station clock; music comes back by itself.
+  const [cinema, setCinema] = useState<CinemaSession | null>(null)
+  const cinemaKeyRef = useRef<string | null>(null)
+  const resumeAfterCinemaRef = useRef(false)
+  useEffect(() => {
+    const check = () => {
+      const c = cinemaNow(programRef.current)
+      const key = c ? c.startsAt + c.vk.id : null
+      if (key === cinemaKeyRef.current) return
+      const was = cinemaKeyRef.current
+      cinemaKeyRef.current = key
+      setCinema(c)
+      if (c && !was) {
+        resumeAfterCinemaRef.current = !isPausedRef.current
+        if (!isPausedRef.current) setPlaybackIntent(false)
+      } else if (!c && was) {
+        if (resumeAfterCinemaRef.current) setPlaybackIntent(true)
+        resumeAfterCinemaRef.current = false
+      }
+    }
+    check()
+    const timer = setInterval(check, 3000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function playProgramItem(t: TuneIn): boolean {
     fallbackItemIdRef.current = t.item.id
@@ -1047,8 +1074,9 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
         <br />
         Independent Hip-Hop Radio
       </header>
-      <div ref={photoRef} className="bfm__photo" style={background?.type === 'image' ? { backgroundImage: `url(${background.src})` } : undefined}>
-        {background?.type === 'video' && (
+      <div ref={photoRef} className={cinema ? 'bfm__photo bfm__photo--cinema' : 'bfm__photo'} style={!cinema && background?.type === 'image' ? { backgroundImage: `url(${background.src})` } : undefined}>
+        {cinema && <CinemaPlayer session={cinema} clockOffsetMs={program?.clockOffsetMs ?? 0} />}
+        {!cinema && background?.type === 'video' && (
           // Muted + playsInline + autoPlay is what lets mobile WebViews
           // (Telegram's included) autoplay a video at all.
           <video key={background.src} src={background.src} autoPlay loop muted playsInline aria-hidden="true" />
@@ -1058,19 +1086,33 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
       <div className="bfm__now">
         <span className="bfm__label">
           <OnAir />
-          В эфире{airName ? ` · ${airName}` : ''}
-          {isNewTrack ? ' · Новинка' : ''}
+          {cinema ? 'Кино в эфире' : <>В эфире{airName ? ` · ${airName}` : ''}{isNewTrack ? ' · Новинка' : ''}</>}
         </span>
         {/* One line each, shrunk to fit: the photo keeps its height whatever the names. */}
-        <ScrambleTitle className="bfm__artist" text={nowPlaying?.artist || '—'} min={18} />
-        <FitTitle key={nowPlaying?.title ?? ''} className="bfm__title bfm__title--in" text={showConnecting ? 'Подключение...' : (nowPlaying?.title ?? 'Загрузка...')} min={12} />
+        {cinema ? (
+          <>
+            <FitTitle key={'c' + cinema.title} className="bfm__artist" text={cinema.title} min={18} />
+            <FitTitle key={'s' + cinema.subtitle} className="bfm__title bfm__title--in" text={cinema.subtitle} min={12} />
+          </>
+        ) : (
+          <>
+            <ScrambleTitle className="bfm__artist" text={nowPlaying?.artist || '—'} min={18} />
+            <FitTitle key={nowPlaying?.title ?? ''} className="bfm__title bfm__title--in" text={showConnecting ? 'Подключение...' : (nowPlaying?.title ?? 'Загрузка...')} min={12} />
+          </>
+        )}
       </div>
-      <button type="button" className="bfm__play" onClick={handlePlayClick} disabled={userStarted && !isPaused && isBuffering}>
-        <span>{userStarted && !isPaused ? 'Пауза' : 'Слушать'}</span>
-        {userStarted && !isPaused ? <PauseIcon /> : <PlayIcon />}
-      </button>
+      {cinema ? (
+        <div className="bfm__play bfm__play--cinema">
+          <span>Музыка вернётся в {hhmm(cinema.endsAt)}</span>
+        </div>
+      ) : (
+        <button type="button" className="bfm__play" onClick={handlePlayClick} disabled={userStarted && !isPaused && isBuffering}>
+          <span>{userStarted && !isPaused ? 'Пауза' : 'Слушать'}</span>
+          {userStarted && !isPaused ? <PauseIcon /> : <PlayIcon />}
+        </button>
+      )}
       <div className="bfm__actions">
-        <LikeButton trackId={likeTrackId} />
+        <LikeButton trackId={cinema ? undefined : likeTrackId} />
         <button type="button" className="bfm__to-grid" onClick={onOpenGrid}>
           Сетка →
         </button>
@@ -1079,11 +1121,11 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
         const nextRow = (
         <div className="bfm__next">
           <span className="bfm__next-tag">Дальше</span>
-          <span className="bfm__next-name">{nextTrack ? `${nextTrack.artist} · ${nextTrack.title}` : ''}</span>
+          <span className="bfm__next-name">{cinema ? `Музыка BIGUNDER FM в ${hhmm(cinema.endsAt)}` : nextTrack ? `${nextTrack.artist} · ${nextTrack.title}` : ''}</span>
         </div>
         )
         const show = program?.nextSlot?.show ? program.nextSlot : null
-        return show ? <ShowCountdown title={show.title} startsAt={show.startsAt} clockOffsetMs={program?.clockOffsetMs ?? 0} fallback={nextRow} /> : nextRow
+        return show && !cinema ? <ShowCountdown title={show.title} startsAt={show.startsAt} clockOffsetMs={program?.clockOffsetMs ?? 0} fallback={nextRow} /> : nextRow
       })()}
       {connectError && <div className="bfm__error">Не удалось подключиться. Нажмите «Слушать» ещё раз.</div>}
       <Socials />
@@ -1093,4 +1135,19 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
       </div>
     </div>
   )
+}
+
+function hhmm(iso: string): string {
+  // Moscow time, whatever the phone's zone: the station lives on it.
+  return new Date(Date.parse(iso) + 3 * 3600_000).toISOString().slice(11, 16)
+}
+
+/** The film from VK Video, opened at the minute the air is at right now. */
+function CinemaPlayer({ session, clockOffsetMs }: { session: CinemaSession; clockOffsetMs: number }) {
+  const [src] = useState(() => {
+    const off = Math.max(0, Math.floor((Date.now() + clockOffsetMs - Date.parse(session.startsAt)) / 1000))
+    const h = Math.floor(off / 3600), m = Math.floor((off % 3600) / 60), x = off % 60
+    return `https://vkvideo.ru/video_ext.php?oid=${session.vk.oid}&id=${session.vk.id}&hd=2&autoplay=1&t=${h}h${m}m${x}s`
+  })
+  return <iframe className="bfm__cinema" src={src} title={session.title} allow="autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock" allowFullScreen />
 }
