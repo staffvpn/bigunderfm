@@ -150,7 +150,8 @@ export function artistKey(artist: string): string {
 }
 
 function jingleKey(t: RTrack): string {
-  return t.title.trim().toLowerCase()
+  // Versions of one jingle share a title; listener greetings differ by who sent them.
+  return (t.title + '|' + t.artist).trim().toLowerCase()
 }
 
 /** Tracks a slot may play. No slot (nothing scheduled) means the whole library. */

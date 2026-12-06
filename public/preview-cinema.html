@@ -61,6 +61,7 @@ const TOTAL=PARTS.reduce((a,p)=>a+p.dur,0)
 // Preview: the session started at the top of the current hour, as if it is on air now
 const now0=new Date();const START=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate(),now0.getHours(),0,0).getTime()
 const q=new URLSearchParams(location.search);let mode=q.get('state')==='soon'?'soon':'live'
+const AT=q.get('at')?new Date(q.get('at')).getTime():null
 const fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')}
 const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
 let loaded=null
@@ -74,8 +75,8 @@ function mount(){const el=(Date.now()-START)/1000;let p=0,off=el;while(p<PARTS.l
   document.getElementById('part').textContent='Эльдар Рязанов, 1975'}
 function tick(){const soon=document.getElementById('soon')
   if(mode==='soon'){soon.style.display='flex';document.querySelectorAll('#screen iframe').forEach(x=>x.remove());loaded=null
-    const left=(START+3600e3-Date.now())/1000;document.getElementById('cd').textContent=fmt(left).padStart(8,'0')
-    document.getElementById('tagtxt').textContent='СКОРО В ЭФИРЕ · СЕГОДНЯ В '+hm(new Date(START+3600e3))
+    const target=AT||START+3600e3;const left=(target-Date.now())/1000;document.getElementById('cd').textContent=left>=86400?Math.floor(left/86400)+' д '+fmt(left%86400).padStart(8,'0'):fmt(left).padStart(8,'0')
+    document.getElementById('tagtxt').textContent=AT?'КИНО В ЭФИРЕ · 30 ДЕКАБРЯ В 18:00':'СКОРО В ЭФИРЕ · СЕГОДНЯ В '+hm(new Date(START+3600e3))
     document.getElementById('ctatxt').textContent='ПОСТАВИТЬ НАПОМИНАНИЕ'
     document.getElementById('prog').style.width='0%';document.getElementById('el').textContent='0:00:00';return}
   soon.style.display='none';mount()

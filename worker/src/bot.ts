@@ -445,7 +445,7 @@ async function processGreeting(env: Env, message: TelegramMessage, voice: Telegr
     await env.DB.batch([
       env.DB.prepare(
         "insert into tracks (id, title, artist, file_path, duration_seconds, file_size_bytes, created_at, kind) values (?, ?, ?, ?, ?, ?, ?, 'greeting')",
-      ).bind(trackId, `Поздравление ${trackId.slice(0, 8)}`, `Поздравление от ${name}`, key, voice.duration, voice.file_size ?? bytes.byteLength, nowIso()),
+      ).bind(trackId, `от ${name}`, 'Поздравление', key, voice.duration, voice.file_size ?? bytes.byteLength, nowIso()),
       env.DB.prepare('insert into greetings (track_id, tg_user_id, username, status, created_at) values (?, ?, ?, ?, ?)').bind(
         trackId,
         from.id,
