@@ -2,11 +2,12 @@
 # minus beats, remixes and the like; already-aired artists/titles skipped.
 import json, re, urllib.request, urllib.parse
 API = 'https://api.audius.co/v1'
-APP = 'bigunderfm'
+APP = 'BIGUNDERFM'
 SKIP = re.compile(r"type beat|\bbeats?\b|instrumental|prod\.|\bfree\b|for sale|\bloop|sample pack|\bdemo\b|remix|\bedit\b|bootleg|\bflip\b|\bcover\b|\(by |arr\.|sped up|slowed|nightcore", re.I)
 def get(path, **q):
     q['app_name'] = APP
-    with urllib.request.urlopen(f"{API}{path}?{urllib.parse.urlencode(q)}", timeout=30) as r:
+    req = urllib.request.Request(f"{API}{path}?{urllib.parse.urlencode(q)}", headers={'User-Agent': 'Mozilla/5.0 (BIGUNDER FM picks)', 'Accept': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)['data']
 seen, out = set(), []
 for time in ('week', 'month', 'allTime'):
