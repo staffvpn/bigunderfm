@@ -877,3 +877,9 @@
 .bfm__photo--cinema { background: #000; }
 .bfm__cinema { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1; }
 .bfm__play--cinema { cursor: default; justify-content: center; }
+
+/* Header with the chrome wordmark */
+.bfm__head--logo { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px 8px; }
+.bfm__logo { display: block; height: clamp(52px, 17vw, 72px); width: auto; }
+.bfm__head-side { text-align: right; font-size: 10px; line-height: 1.15; letter-spacing: 0.02em; text-transform: uppercase; opacity: 0.85; }
+.bfm__head-side b { display: block; font-size: clamp(26px, 9vw, 36px); line-height: 0.9; letter-spacing: -0.03em; opacity: 1; margin-bottom: 4px; }
