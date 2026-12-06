@@ -1,0 +1,14 @@
+name: audius-picks
+on:
+  push:
+    paths: ['scripts/audius_picks.py', '.github/workflows/audius-picks.yml']
+permissions: { contents: write }
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/audius_picks.py
+      - run: |
+          git config user.name github-actions; git config user.email actions@github.com
+          git checkout -b audius-picks-out; git add -f audius_picks.json; git commit -m "audius picks"; git push -f origin audius-picks-out
