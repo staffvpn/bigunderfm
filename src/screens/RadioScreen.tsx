@@ -3,6 +3,7 @@ import { subscribeProgramChanged } from '../lib/presence'
 import { LIVE_SERVER, RELAY_DELAY_MS, detachLive, isRelayRoute, playLive, statusUrl, decodeHtmlEntities, isStreamServerUp, mediaUrl } from '../lib/radioServer'
 import { computeCurrentPosition } from '../lib/radioClock'
 import { pickNextBackground, type BackgroundItem } from '../lib/backgrounds'
+import { setShowAccent } from '../lib/accent'
 import { LikeButton } from '../components/LikeButton'
 import { FitTitle } from '../components/FitTitle'
 import { ScrambleTitle } from '../components/ScrambleTitle'
@@ -273,6 +274,13 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
     }
     return fresh ?? programRef.current
   }
+
+  // Each show wears its own colour and tinted photo for its hour.
+  const showTitle = program?.slot?.title ?? ''
+  useEffect(() => {
+    const look = SHOW_LOOKS.find((l) => l.match.test(showTitle))
+    setShowAccent(look?.accent ?? null)
+  }, [showTitle])
 
   // Film on air: the radio goes quiet and the film plays in place of the cover.
   // Checked every few seconds against the station clock; music comes back by itself.
@@ -1055,6 +1063,7 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
         currentEntry.track.kind !== 'jingle' &&
         Date.now() - Date.parse(currentEntry.track.createdAt) < NEW_FOR_MS
   const airName = program?.slot?.label ?? program?.slot?.title
+  const showLook = SHOW_LOOKS.find((l) => l.match.test(program?.slot?.title ?? '')) ?? null
   // What a like goes to: the music track on air (not a jingle or an announcement).
   const likeTrackId =
     fallback && fallbackItem
@@ -1076,6 +1085,14 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
       </header>
       <div ref={photoRef} className={cinema ? 'bfm__photo bfm__photo--cinema' : 'bfm__photo'} style={!cinema && background?.type === 'image' ? { backgroundImage: `url(${background.src})` } : undefined}>
         {cinema && <CinemaPlayer session={cinema} clockOffsetMs={program?.clockOffsetMs ?? 0} />}
+        {!cinema && showLook && (
+          <>
+            <div className="bfm__show-tint" />
+            <div className="bfm__show-stamp">
+              <CrookedText text={showLook.name} tilt={6} lift={0.06} />
+            </div>
+          </>
+        )}
         {!cinema && background?.type === 'video' && (
           // Muted + playsInline + autoPlay is what lets mobile WebViews
           // (Telegram's included) autoplay a video at all.
@@ -1151,3 +1168,11 @@ function CinemaPlayer({ session, clockOffsetMs }: { session: CinemaSession; cloc
   })
   return <iframe className="bfm__cinema" src={src} title={session.title} allow="autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock" allowFullScreen />
 }
+
+// Shows with their own look: matched by the schedule slot title.
+const SHOW_LOOKS: { match: RegExp; name: string; accent: string }[] = [
+  { match: /rare\s*shit/i, name: 'RARE SHIT', accent: '#e0a030' },
+  { match: /b-?side/i, name: 'B-SIDE', accent: '#e10600' },
+  { match: /demo/i, name: 'DEMO HOUR', accent: '#00873e' },
+  { match: /no\s*sleep/i, name: 'NO SLEEP CLUB', accent: '#7a1fff' },
+]

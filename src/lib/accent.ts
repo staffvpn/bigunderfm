@@ -5,9 +5,19 @@ const KEY = 'bfm_accent'
 export const DEFAULT_ACCENT = '#1f2bff'
 const valid = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)
 
+// A show on air can wear its own colour for its hour; the station colour comes back after.
+let showAccent: string | null = null
+let stationAccent: string = DEFAULT_ACCENT
+
+export function setShowAccent(color: string | null) {
+  showAccent = valid(color) ? color : null
+  document.documentElement.style.setProperty('--accent', showAccent ?? stationAccent)
+}
+
 export function applyAccent(color: string | null | undefined) {
   const c = valid(color) ? color : DEFAULT_ACCENT
-  document.documentElement.style.setProperty('--accent', c)
+  stationAccent = c
+  document.documentElement.style.setProperty('--accent', showAccent ?? c)
   try {
     localStorage.setItem(KEY, c)
   } catch {
