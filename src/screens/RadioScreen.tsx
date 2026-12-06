@@ -11,6 +11,7 @@ import { ShowCountdown } from '../components/ShowCountdown'
 import { PauseIcon, PlayIcon } from '../components/Icons'
 import { Socials } from '../components/Socials'
 import { Snow } from '../components/Snow'
+import { CrookedText } from '../components/CrookedText'
 import { fetchPlaylist, fetchUpNextFilePath, toPlaylistTracks, type PlaylistEntry } from '../lib/tracks'
 import { afterItem, cinemaNow, fetchProgram, isLeftBehind, stationNow, tuneIn, type CinemaSession, type Program, type ProgramItem, type TuneIn } from '../lib/program'
 
@@ -1068,14 +1069,10 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
 
   return (
     <div className="bfm bfm-main">
-      <header className="bfm__head bfm__head--logo">
-        <img className="bfm__logo" src="/logo-bigunder.webp" alt="BIGUNDER Saint-Petersburg" width={760} height={339} />
-        <span className="bfm__head-side">
-          <b>FM</b>
-          Independent
-          <br />
-          Hip-Hop Radio
-        </span>
+      <header className="bfm__head">
+        <CrookedText text="BIGUNDER FM" tilt={7} lift={0.07} />
+        <br />
+        Independent Hip-Hop Radio
       </header>
       <div ref={photoRef} className={cinema ? 'bfm__photo bfm__photo--cinema' : 'bfm__photo'} style={!cinema && background?.type === 'image' ? { backgroundImage: `url(${background.src})` } : undefined}>
         {cinema && <CinemaPlayer session={cinema} clockOffsetMs={program?.clockOffsetMs ?? 0} />}
