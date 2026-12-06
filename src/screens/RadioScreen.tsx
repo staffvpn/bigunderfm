@@ -1069,7 +1069,7 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
   return (
     <div className="bfm bfm-main">
       <header className="bfm__head bfm__head--logo">
-        <img className="bfm__logo" src="/logo-bigunder.webp" alt="BIGUNDER Saint-Petersburg" width={760} height={340} />
+        <img className="bfm__logo" src="/logo-bigunder.webp" alt="BIGUNDER Saint-Petersburg" width={760} height={339} />
         <span className="bfm__head-side">
           <b>FM</b>
           Independent
