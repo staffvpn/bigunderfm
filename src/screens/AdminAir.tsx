@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { applyAccent } from '../lib/accent'
 import { confirmAction } from '../lib/telegram'
+import { formatDuration } from '../lib/format'
+import type { PlaylistEntry } from '../lib/tracks'
 
 // What listeners read on the main screen instead of the folder names
 // (morning / day / evening / night), and the shows: name, days, time.
@@ -14,6 +16,49 @@ interface Show {
   endMinute: number
 }
 type Names = Record<'morning' | 'day' | 'evening' | 'night', string>
+
+interface ShowRotation {
+  slots: { id: string; folderId: string }[]
+  memberships: Record<string, string[]>
+}
+interface ShowFill { seconds: number; count: number }
+
+async function loadShowFill(): Promise<Record<string, ShowFill>> {
+  const [rotation, library] = await Promise.all([
+    api<ShowRotation>('/api/admin/rotation'),
+    api<{ entries: PlaylistEntry[] }>('/api/admin/library'),
+  ])
+  const byFolder: Record<string, ShowFill> = {}
+  const seen = new Set<string>()
+  for (const { track } of library.entries) {
+    if (seen.has(track.id)) continue
+    seen.add(track.id)
+    if (!track.isEnabled || (track.kind && track.kind !== 'track') || !Number.isFinite(track.durationSeconds) || track.durationSeconds <= 0) continue
+    for (const folder of new Set(rotation.memberships[track.id] ?? [])) {
+      const fill = byFolder[folder] ??= { seconds: 0, count: 0 }
+      fill.seconds += track.durationSeconds
+      fill.count++
+    }
+  }
+  return Object.fromEntries(rotation.slots.map((slot) => [slot.id, byFolder[slot.folderId] ?? { seconds: 0, count: 0 }]))
+}
+
+function ShowFillIndicator({ show, fill }: { show: Show; fill: ShowFill }) {
+  const planned = ((show.endMinute - show.startMinute + 1440) % 1440) * 60
+  if (!planned) return <p className="admin-air__hint">Укажите разное время начала и конца.</p>
+  const missing = Math.max(0, planned - fill.seconds)
+  const status = fill.count === 0 ? 'Нет активных треков' : missing > 0 ? `Не хватает ${formatDuration(missing)}` : 'Достаточно музыки'
+  return (
+    <div style={{ display: 'grid', gap: 5, padding: '8px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4, fontSize: 12 }}>
+        <strong>{formatDuration(fill.seconds)} / {formatDuration(planned)}</strong>
+        <span>Треков: {fill.count}</span>
+      </div>
+      <progress aria-label={`Заполненность шоу ${show.title}`} value={Math.min(fill.seconds, planned)} max={planned} style={{ width: '100%', height: 8, accentColor: missing > 0 ? '#d97706' : '#00873e' }} />
+      <span className="admin-air__hint" style={{ color: missing > 0 ? '#b45309' : '#00873e' }}>{status}</span>
+    </div>
+  )
+}
 
 const PARTS: [keyof Names, string][] = [
   ['morning', 'Утро'],
@@ -81,6 +126,13 @@ export function AdminAir() {
   const [shows, setShows] = useState<Show[]>([])
   const [note, setNote] = useState<Record<string, string>>({})
   const [accent, setAccent] = useState('#1f2bff')
+  const [fills, setFills] = useState<Record<string, ShowFill> | null>(null)
+  const [fillError, setFillError] = useState(false)
+
+  function refreshFills() {
+    setFillError(false)
+    loadShowFill().then(setFills).catch(() => { setFills(null); setFillError(true) })
+  }
 
   useEffect(() => {
     api<{ names: Names; shows: Show[]; accent: string }>('/api/admin/air')
@@ -90,6 +142,7 @@ export function AdminAir() {
         setShows(data.shows)
       })
       .catch(() => setNote({ names: 'Не удалось загрузить' }))
+    refreshFills()
   }, [])
 
   async function saveAccent(color: string) {
@@ -125,6 +178,7 @@ export function AdminAir() {
     api<{ shows: Show[] }>('/api/admin/air')
       .then((data) => setShows(data.shows))
       .catch(() => {})
+    refreshFills()
   }
   async function createShow() {
     setNote((n) => ({ ...n, new: 'Создаю...' }))
@@ -195,10 +249,12 @@ export function AdminAir() {
 
       <div className="admin-air">
         <span className="admin-air__title">Шоу</span>
-        <p className="admin-air__hint">Шоу выходит в эфир само в своё время, если в его папке есть треки.</p>
+        <p className="admin-air__hint">Шоу выходит в эфир само в своё время, если в его папке есть треки. Заполненность учитывает только включённые музыкальные треки.</p>
+        {fillError && <p className="admin-air__note">Не удалось загрузить длительность. <button type="button" onClick={refreshFills}>Повторить</button></p>}
         {shows.map((show) => (
           <div className="admin-air__show" key={show.id}>
             {showFields(show, (patch) => patchShow(show.id, patch))}
+            {fills?.[show.id] ? <ShowFillIndicator show={show} fill={fills[show.id]} /> : !fillError && <p className="admin-air__hint">Загрузка длительности…</p>}
             <div className="admin-air__actions">
               <button onClick={() => saveShow(show)}>Сохранить шоу</button>
               <button className="admin-air__delete" onClick={() => deleteShow(show)}>
