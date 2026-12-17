@@ -6,6 +6,7 @@ import { subscribeProgramChanged } from '../lib/presence'
 import { HeartIcon } from '../components/Icons'
 import { Socials } from '../components/Socials'
 import { OnAir } from '../components/OnAir'
+import type { DigTrack } from '../lib/digging'
 
 // The air as a table: what just played (a like can still be given), what is
 // on, what is next, and when the shows air. One request per visit, then one
@@ -35,7 +36,7 @@ const DAYS = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС']
 const showDays = (days: string) => (days.length >= 7 ? 'ЕЖЕДН.' : [...days].map((d) => DAYS[Number(d) - 1] ?? '').join(' '))
 const showTime = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
 
-export function GridScreen() {
+export function GridScreen({ onDig, digIds, onOpenDigging }: { onDig: (track: DigTrack) => void; digIds: Set<string>; onOpenDigging: () => void }) {
   const [grid, setGrid] = useState<Grid | null>(null)
   const [failed, setFailed] = useState(false)
   const [nowLabel, setNowLabel] = useState('')
@@ -102,6 +103,12 @@ export function GridScreen() {
       <span className="bfm-grid__like" />
     )
 
+  function digCell(t: { trackId: string | null; artist: string; title: string }, slot?: string) {
+    if (!t.trackId) return <span className="bfm-grid__dig" />
+    const id = t.trackId
+    const saved = digIds.has(id)
+    return <button type="button" className={`bfm-grid__dig${saved ? ' is-dug' : ''}`} aria-label={saved ? 'Трек в коллекции DIGGING' : 'Сохранить в DIGGING'} onClick={() => saved ? onOpenDigging() : onDig({ id, artist: t.artist, title: t.title, slot })}>{saved ? '✓' : '+'}</button>
+  }
   const current = grid?.current
   // Rows slide up one line when the air moves on (not on the first load).
   const seenRef = useRef<string | null>(null)
@@ -135,7 +142,7 @@ export function GridScreen() {
           <span className="bfm-grid__time">{clock(t.startsAt)}</span>
           <span className="bfm-grid__artist">{t.artist}</span>
           <span className="bfm-grid__track">{t.title}</span>
-          {likeCell(t)}
+          <div className="bfm-grid__track-actions">{likeCell(t)}{digCell(t)}</div>
         </div>
       ))}
       {current && (
@@ -144,7 +151,7 @@ export function GridScreen() {
             <span className="bfm-grid__time">{clock(current.startsAt)}</span>
             <span className="bfm-grid__artist">{current.artist}</span>
             <span className="bfm-grid__track">{current.title}</span>
-            {likeCell(current)}
+            <div className="bfm-grid__track-actions">{likeCell(current)}{digCell(current, grid?.slot ?? undefined)}</div>
           </div>
           <div className="bfm-grid__now">
             <div className="bfm-grid__photo" style={photo ? { backgroundImage: `url(${photo})` } : undefined} />
@@ -189,3 +196,4 @@ export function GridScreen() {
     </div>
   )
 }
+

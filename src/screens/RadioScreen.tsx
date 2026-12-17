@@ -5,6 +5,7 @@ import { computeCurrentPosition } from '../lib/radioClock'
 import { pickNextBackground, type BackgroundItem } from '../lib/backgrounds'
 import { setShowAccent } from '../lib/accent'
 import { LikeButton } from '../components/LikeButton'
+import type { DigTrack } from '../lib/digging'
 import { FitTitle } from '../components/FitTitle'
 import { ScrambleTitle } from '../components/ScrambleTitle'
 import { OnAir } from '../components/OnAir'
@@ -86,7 +87,7 @@ function normalize(s: string): string {
   return s.trim().toLowerCase()
 }
 
-export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
+export function RadioScreen({ onOpenGrid, onOpenDigging, onDig, digIds }: { onOpenGrid: () => void; onOpenDigging: () => void; onDig: (track: DigTrack) => void; digIds: Set<string> }) {
   const [userStarted, setUserStarted] = useState(false)
   const [isPaused, setIsPaused] = useState(true)
   // Connecting to a live stream isn't instant (DNS + TLS + TCP + enough
@@ -1074,6 +1075,10 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
         ? currentEntry.track.id
         : undefined
 
+  const sourceTrack = fallback && fallbackItem ? fallbackItem.track : currentEntry?.track
+  const digTrack: DigTrack | null = !cinema && likeTrackId && sourceTrack?.id === likeTrackId && sourceTrack.artist && sourceTrack.title
+    && currentEntry?.track.kind !== 'promo' ? { id: likeTrackId, artist: sourceTrack.artist, title: sourceTrack.title, slot: airName } : null
+  const isDug = !!digTrack && digIds.has(digTrack.id)
   const showConnecting = userStarted && !isPaused && isBuffering
 
   return (
@@ -1130,6 +1135,7 @@ export function RadioScreen({ onOpenGrid }: { onOpenGrid: () => void }) {
       )}
       <div className="bfm__actions">
         <LikeButton trackId={cinema ? undefined : likeTrackId} />
+        <button type="button" className={`bfm__dig${isDug ? ' is-dug' : ''}`} disabled={!digTrack} onClick={() => { if (!digTrack) return; if (isDug) onOpenDigging(); else { onDig(digTrack); navigator.vibrate?.(10) } }} aria-label={isDug ? 'Трек в коллекции DIGGING' : 'Сохранить текущий трек в DIGGING'}>{isDug ? 'DIG ✓' : '+ DIG'}</button>
         <button type="button" className="bfm__to-grid" onClick={onOpenGrid}>
           Сетка →
         </button>
@@ -1176,3 +1182,4 @@ const SHOW_LOOKS: { match: RegExp; name: string; accent: string }[] = [
   { match: /demo/i, name: 'DEMO HOUR', accent: '#00873e' },
   { match: /no\s*sleep/i, name: 'NO SLEEP CLUB', accent: '#7a1fff' },
 ]
+

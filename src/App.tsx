@@ -1,3 +1,4 @@
+import './styles/digging.css'
 import { useEffect, useState } from 'react'
 import { initTelegramApp } from './lib/telegram'
 import { authenticate } from './lib/auth'
@@ -6,14 +7,23 @@ import { RadioScreen } from './screens/RadioScreen'
 import { AdminLibrary } from './screens/AdminLibrary'
 import { AdminRadioControls } from './screens/AdminRadioControls'
 import { GridScreen } from './screens/GridScreen'
+import { DiggingScreen } from './screens/DiggingScreen'
+import { addDigFind, readDigging, removeDigFind, sharedDigFind, writeDigging, type DigTrack } from './lib/digging'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Splash } from './components/Splash'
 
-type Tab = 'radio' | 'grid' | 'library' | 'controls'
+type Tab = 'radio' | 'grid' | 'digging' | 'library' | 'controls'
 
 export default function App() {
   const [isAdmin, setIsAdmin] = useState(false)
-  const [tab, setTab] = useState<Tab>('radio')
+  const [shared] = useState(sharedDigFind)
+  const [tab, setTab] = useState<Tab>(shared ? 'digging' : 'radio')
+  const [finds, setFinds] = useState(readDigging)
+  const [storageFailed, setStorageFailed] = useState(false)
+  const digIds = new Set(finds.map((f) => f.id))
+  function saveFind(track: DigTrack) { setFinds((list) => addDigFind(list, track)) }
+  function deleteFind(id: string) { setFinds((list) => removeDigFind(list, id)) }
+  useEffect(() => { setStorageFailed(!writeDigging(finds)) }, [finds])
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
@@ -41,7 +51,7 @@ export default function App() {
           the stream keep playing in the background across every tab. */}
       <div style={{ display: tab === 'radio' ? 'contents' : 'none' }}>
         <ErrorBoundary label="Эфир">
-          <RadioScreen onOpenGrid={() => setTab('grid')} />
+          <RadioScreen onOpenGrid={() => setTab('grid')} onOpenDigging={() => setTab('digging')} onDig={saveFind} digIds={digIds} />
         </ErrorBoundary>
       </div>
       {tab === 'library' && isAdmin && (
@@ -70,16 +80,25 @@ export default function App() {
       )}
       {tab === 'grid' && (
         <ErrorBoundary label="Сетка">
-          <GridScreen />
+          <GridScreen onDig={saveFind} digIds={digIds} onOpenDigging={() => setTab('digging')} />
         </ErrorBoundary>
       )}
 
-      <nav className="app__admin-nav">
+      {tab === 'digging' && (
+        <ErrorBoundary label="DIGGING">
+          <DiggingScreen finds={finds} shared={shared} onSave={saveFind} onRemove={deleteFind} onOpenRadio={() => setTab('radio')} storageFailed={storageFailed} />
+        </ErrorBoundary>
+      )}
+
+      <nav className="app__admin-nav bfm-nav--digging">
         <button className={tab === 'radio' ? 'is-active' : ''} onClick={() => setTab('radio')}>
           Эфир
         </button>
         <button className={tab === 'grid' ? 'is-active' : ''} onClick={() => setTab('grid')}>
           Сетка
+        </button>
+        <button className={tab === 'digging' ? 'is-active' : ''} onClick={() => setTab('digging')}>
+          DIGGING{finds.length > 0 && <span className="bfm-nav__dig-count"> {finds.length}</span>}
         </button>
         {isAdmin && (
           <button className={tab === 'library' ? 'is-active' : ''} onClick={() => setTab('library')}>
@@ -95,3 +114,4 @@ export default function App() {
     </div>
   )
 }
+
