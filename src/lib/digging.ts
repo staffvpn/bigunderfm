@@ -49,7 +49,7 @@ export function removeDigFind(items: DigFind[], id: string): DigFind[] {
   return items.filter((item) => item.id !== id)
 }
 export function createDigLink(find: DigFind): string {
-  const url = new URL(BASE)
+  const url = new URL(typeof location !== 'undefined' && location.hostname.endsWith('.bigunderfm.pages.dev') ? location.origin : BASE)
   url.searchParams.set('dig', find.id)
   url.searchParams.set('artist', find.artist)
   url.searchParams.set('title', find.title)
