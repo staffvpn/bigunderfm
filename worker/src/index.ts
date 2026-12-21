@@ -1,4 +1,5 @@
 import type { Env } from './env'
+import { runScheduledImport } from './playlistImport'
 import { handleBotUpdate, callTelegram, promoteDemoIfLiked, nextPlaylistPosition, sendMessage } from './bot'
 import { signJwt, verifyJwt, type Claims } from './jwt'
 import { verifyInitData } from './telegramAuth'
@@ -1460,6 +1461,9 @@ export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(sampleListeners(env))
     ctx.waitUntil(sendDueReminders(env))
+    if (new Date(_event.scheduledTime).getUTCMinutes() === 17) {
+      ctx.waitUntil(runScheduledImport(env, _event.scheduledTime).catch(err => console.error('playlist import failed', err)))
+    }
     if (new Date().getUTCMinutes() === 7) ctx.waitUntil(purgeTrash(env))
     if (new Date().getUTCMinutes() % 5 === 2) ctx.waitUntil(healthCheck(env))
   },
