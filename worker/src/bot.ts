@@ -23,7 +23,7 @@ interface TelegramVoice {
 interface TelegramMessage {
   message_id: number
   chat: { id: number }
-  from?: { id: number; username?: string; first_name?: string }
+  from?: { id: number; username?: string; first_name?: string; is_bot?: boolean }
   text?: string
   audio?: TelegramAudio
   voice?: TelegramVoice
@@ -512,6 +512,36 @@ async function handleGreetingDecision(env: Env, cb: any): Promise<void> {
   await callTelegram(env, 'editMessageReplyMarkup', { chat_id: cb.message?.chat?.id, message_id: cb.message?.message_id, reply_markup: { inline_keyboard: [] } })
 }
 
+// Admin-only, rate-limited diagnostic. Never auto-publish the bot's reply.
+const YM_PROBE_KEY = 'ym_bot_probe'
+const YM_BOT = 'ymdownload_bot'
+async function probeYmBot(env: Env, admin: number): Promise<void> {
+  const now = Date.now()
+  const claim = await env.DB.prepare(
+    "insert into settings(key,value) values (?,?) on conflict(key) do update set value=excluded.value where cast(substr(settings.value,1,instr(settings.value,'|')-1) as integer) <= ?"
+  ).bind(YM_PROBE_KEY,now+'|'+admin,now-3600000).run()
+  if (!claim.meta.changes) { await sendMessage(env,admin,'Проверка уже запущена; повтор возможен через час.'); return }
+  const result = await callTelegram(env,'sendMessage',{chat_id:'@YMDownload_bot',text:'TEESONER - Hermitage 2'}).catch(()=>null)
+  await sendMessage(env,admin,result?.ok
+    ? 'Telegram принял запрос к YMDownload. Ждём ответ; в эфир ничего не добавляется.'
+    : 'Telegram отклонил запрос к YMDownload (код '+(result?.error_code ?? 'network')+'). Проверь Bot-to-Bot у обоих ботов.')
+}
+async function handleYmProbeReply(env: Env,message: TelegramMessage): Promise<void> {
+  if (message.from?.username?.toLowerCase() !== YM_BOT || message.chat.id !== message.from.id) return
+  const row=await env.DB.prepare('select value from settings where key=?').bind(YM_PROBE_KEY).first<{value:string}>()
+  const [stamp,adminRaw]=(row?.value ?? '').split('|')
+  const admin=Number(adminRaw)
+  if (!Number.isSafeInteger(admin) || !admin || Date.now()-Number(stamp)>600000 || !await isAdmin(env,admin)) return
+  // Only the first response is reported; never reply to the other bot.
+  const changed=await env.DB.prepare("update settings set value=? where key=? and value=?").bind(stamp+'|0',YM_PROBE_KEY,row?.value).run()
+  if (!changed.meta.changes) return
+  const title=message.audio?.title?.trim() ?? ''
+  const artist=message.audio?.performer?.trim() ?? ''
+  await sendMessage(env,admin,message.audio
+    ? 'YMDownload прислал аудио: '+artist+' — '+title+'. Диагностика, в эфир не добавлено.'
+    : 'YMDownload ответил, но не прислал аудио. Диагностика, в эфир не добавлено.')
+}
+
 export async function handleBotUpdate(update: any, env: Env): Promise<void> {
   if (update?.callback_query?.data?.startsWith('greet:')) {
     await handleGreetingDecision(env, update.callback_query)
@@ -523,6 +553,7 @@ export async function handleBotUpdate(update: any, env: Env): Promise<void> {
   }
   const message: TelegramMessage | undefined = update?.message
   if (!message?.from) return
+  if (message.from.is_bot) { await handleYmProbeReply(env,message); return }
   if (!(await isAdmin(env, message.from.id))) {
     // Everyone else: the open label. Private chats only.
     if (message.chat.id !== message.from.id) return
@@ -539,7 +570,9 @@ export async function handleBotUpdate(update: any, env: Env): Promise<void> {
     return
   }
 
-  if (message.voice) {
+  if (message.chat.id === message.from.id && message.text?.trim().toLowerCase().split('@')[0] === '/ymprobe') {
+    await probeYmBot(env,message.from.id)
+  } else if (message.voice) {
     await processGreeting(env, message, message.voice)
   } else if (message.text?.trim().toLowerCase().split('@')[0] === '/status') {
     await sendMessage(env, message.chat.id, await buildStatusText(env))
