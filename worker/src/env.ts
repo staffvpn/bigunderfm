@@ -22,4 +22,7 @@ export interface Env {
   // used only by /status to show real request usage against the plan limits.
   CF_ANALYTICS_TOKEN?: string
   CF_ACCOUNT_ID?: string
+  PLAYLIST_IMPORT_ENABLED?: string
+  PLAYLIST_METADATA_URL?: string
+  PLAYLIST_METADATA_TOKEN?: string
 }
