@@ -184,6 +184,25 @@ async function processAudioMessage(env: Env, message: TelegramMessage, audio: Te
     return
   }
 
+  const title = audio.title?.trim() || (audio.file_name ? stripExtension(audio.file_name) : 'Untitled')
+  const artist = audio.performer?.trim() || 'Unknown Artist'
+  if (artist !== 'Unknown Artist' && title !== 'Untitled') {
+    const duplicate = await env.DB.prepare(
+      "select id from tracks where kind = 'track' and lower(trim(title)) = lower(trim(?)) and lower(trim(artist)) = lower(trim(?)) and abs(duration_seconds - ?) <= 2 limit 1",
+    ).bind(title, artist, audio.duration).first()
+    if (duplicate) {
+      await sendMessage(env, chatId, `Уже в библиотеке: ${artist} — ${title}`)
+      return
+    }
+  }
+
+  // Reuse a consistent day-part assignment for this artist, never special shows.
+  // If there is no clear precedent, the existing rotation plays unfiled tracks in all day parts.
+  const moods = artist === 'Unknown Artist' ? [] : (await env.DB.prepare(
+    "select f.id, f.name, count(distinct t.id) as n from tracks t join folder_tracks ft on ft.track_id=t.id join folders f on f.id=ft.folder_id where t.kind='track' and t.is_enabled=1 and f.kind='mood' and lower(trim(t.artist))=lower(trim(?)) group by f.id, f.name order by n desc, f.id asc"
+  ).bind(artist).all<{id: string; name: string; n: number}>()).results
+  const mood = moods[0] && moods[0].n >= 2 && (!moods[1] || moods[1].n < moods[0].n) ? moods[0] : null
+
   const fileInfo = await callTelegram(env, 'getFile', { file_id: audio.file_id })
   const telegramFilePath = fileInfo?.result?.file_path
   if (!telegramFilePath) {
@@ -211,8 +230,6 @@ async function processAudioMessage(env: Env, message: TelegramMessage, audio: Te
     return
   }
 
-  const title = audio.title?.trim() || (audio.file_name ? stripExtension(audio.file_name) : 'Untitled')
-  const artist = audio.performer?.trim() || 'Unknown Artist'
   const trackId = crypto.randomUUID()
   try {
     const position = await nextPlaylistPosition(env)
@@ -225,6 +242,7 @@ async function processAudioMessage(env: Env, message: TelegramMessage, audio: Te
         trackId,
         position,
       ),
+      ...(mood ? [env.DB.prepare('insert into folder_tracks (folder_id, track_id) values (?, ?)').bind(mood.id, trackId)] : []),
     ])
   } catch (err) {
     await env.MEDIA.delete(key)
@@ -232,11 +250,7 @@ async function processAudioMessage(env: Env, message: TelegramMessage, audio: Te
     return
   }
 
-  const confirmId = await sendMessage(env, chatId, `✅ Готово: ${artist} — ${title}`)
-  // Leave the confirmation readable for a moment, then clean the chat up.
-  await sleep(4000)
-  if (confirmId) await deleteMessage(env, chatId, confirmId)
-  await deleteMessage(env, chatId, message.message_id)
+  await sendMessage(env, chatId, `Готово: ${artist} — ${title}\nРотация: ${mood?.name ?? 'все части суток'}`)
 }
 
 // ---------- open label: demos from artists ----------
