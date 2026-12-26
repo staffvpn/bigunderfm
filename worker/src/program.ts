@@ -39,6 +39,8 @@ interface Library {
   filePaths: Map<string, string>
   /** Seconds, for every enabled track including announcements (which the rotation never sees). */
   durations: Map<string, number>
+  stories: Map<string, { id: string; duration: number; title: string; artist: string; filePath: string }>
+  cinema: CinemaSession[]
 }
 
 type SlotRow = { id: string; folder_id: string; title: string; days: string; start_minute: number; end_minute: number; priority: number }
@@ -106,7 +108,12 @@ async function loadLibrary(env: Env): Promise<Library> {
       folderIds: byTrack.get(r.id) ?? [],
     })
   }
+  const storyRows = await env.DB.prepare("select substr(s.key, 14) as target_id, t.id, t.duration_seconds, t.title, t.artist, t.file_path from settings s join tracks t on t.id = s.value where s.key like 'record_story:%' and t.kind = 'promo' and t.is_enabled = 1 and t.duration_seconds between 1 and 90").all<{target_id: string; id: string; duration_seconds: number; title: string; artist: string; file_path: string}>()
+  const stories = new Map(storyRows.results.map(r => [r.target_id, {id:r.id, duration:r.duration_seconds, title:r.title, artist:r.artist, filePath:r.file_path}]))
+  const cinemaSetting = await env.DB.prepare("select value from settings where key = 'cinema_sessions'").first<{value: string}>()
   return {
+    stories,
+    cinema: parseCinema(cinemaSetting?.value, Date.now()),
     tracks,
     folders: (foldersRes.results as { id: string; name: string; kind: string }[]).map((f) => ({
       id: f.id,
@@ -188,6 +195,28 @@ function note(p: Planner, trackId: string, at: number, kind: PlayKind): void {
   p.recent.push({ trackId, startsAt: at, kind })
   if (p.recent.length > RECENT_PLAYS) p.recent.shift()
   p.lastPlayed.set(trackId, at)
+}
+
+function storyBefore(p: Planner, next: Planned, timerAt?: number): Planned | null {
+  const story = p.lib.stories.get(next.trackId);
+  if (!story || next.kind === 'jingle' || next.kind === 'timer') return null;
+  const start = next.startsAt;
+  const end = next.endsAt + story.duration * 1000;
+  const day = Math.floor((start + 180 * 60000) / 86400000);
+  const localStart = start + 180 * 60000 - day * 86400000;
+  const localEnd = end + 180 * 60000 - day * 86400000;
+  if (localStart < 8 * 3600000 || localEnd > 22 * 3600000) return null;
+  if (timerAt !== undefined && end > timerAt) return null;
+  const slot = activeSlot(p.lib.slots, start);
+  if (!slot || slot.priority !== 0 || !['morning', 'day', 'evening'].includes(slot.folderId)) return null;
+  const edge = nextSlotChange(p.lib.slots, start);
+  if (edge && end > edge.at) return null;
+  if (p.lib.cinema.some(c => start < Date.parse(c.endsAt) && end > Date.parse(c.startsAt))) return null;
+  if (start - (p.lastPlayed.get(story.id) ?? 0) < 72 * 3600000) return null;
+  for (const candidate of p.lib.stories.values()) {
+    if (start - (p.lastPlayed.get(candidate.id) ?? 0) < 2 * 3600000) return null;
+  }
+  return { trackId: story.id, startsAt: start, endsAt: start + story.duration * 1000, kind: 'jingle', slotTitle: next.slotTitle };
 }
 
 function planOne(p: Planner, at: number): Planned | null {
@@ -364,8 +393,17 @@ async function planAheadLocked(env: Env, now: number, force = false, preset: Pre
           kind = 'track'
         }
       }
-      note(planner, track.id, cursor, kind)
       next = { trackId: track.id, startsAt: cursor, endsAt: cursor + track.duration * 1000, kind, slotTitle: pick.slot?.title ?? '' }
+    }
+    if (!fixed) {
+      const story = storyBefore(planner, next, timer?.at)
+      if (story) {
+        rows.push(story)
+        note(planner, story.trackId, story.startsAt, story.kind)
+        next.startsAt = story.endsAt
+        next.endsAt += story.endsAt - story.startsAt
+      }
+      note(planner, next.trackId, next.startsAt, next.kind)
     }
     if (timer && next.endsAt > timer.at) next.endsAt = timer.at
     rows.push(next)
