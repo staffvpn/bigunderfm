@@ -163,7 +163,7 @@ export function poolFor(slot: RSlot | null, tracks: RTrack[], folders: RFolder[]
   if (folder.kind === 'show') return music.filter((t) => t.folderIds.includes(folder.id))
   // A track nobody filed anywhere yet plays in every day part, so a fresh
   // upload is on air before anyone sorts it.
-  return music.filter((t) => t.folderIds.includes(folder.id) || t.folderIds.length === 0)
+  return music.filter((t) => t.folderIds.includes(folder.id) || t.folderIds.every((id) => id === 'open-rotation'))
 }
 
 export function slotUsable(tracks: RTrack[], folders: RFolder[]): (slot: RSlot) => boolean {

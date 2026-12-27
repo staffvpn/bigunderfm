@@ -5,6 +5,7 @@ import { audioContentType, buildTrackKey, formatBytes, GREET_FROM, nowIso, sleep
 
 interface TelegramAudio {
   file_id: string
+  file_unique_id?: string
   duration: number
   performer?: string
   title?: string
@@ -25,6 +26,7 @@ interface TelegramMessage {
   chat: { id: number }
   from?: { id: number; username?: string; first_name?: string }
   text?: string
+  caption?: string
   audio?: TelegramAudio
   voice?: TelegramVoice
   document?: { file_name?: string; mime_type?: string }
@@ -247,7 +249,7 @@ const DEMO_MIN_SECONDS = 60
 const DEMO_MAX_SECONDS = 7 * 60
 const DEMO_HELP =
   'BIGUNDER FM принимает демо.\n\n' +
-  'Пришли сюда один трек файлом (mp3 или m4a, до 20 МБ, от 1 до 7 минут). Укажи в файле имя артиста и название.\n\n' +
+  'Режим DEMO действует 30 минут. Пришли сюда один трек файлом (mp3 или m4a, до 20 МБ, от 1 до 7 минут). Укажи в файле имя артиста и название.\n\n' +
   'Что дальше: команда слушает трек, и если он подходит, он выходит в DEMO HOUR по пятницам с 19:00 до 20:00 по Москве. ' +
   `Слушатели ставят лайки. ${DEMO_LIKES} лайков, и трек попадает в основную ротацию радио.\n\n` +
   'Присылай только свою музыку. Один трек в сутки.'
@@ -256,7 +258,7 @@ const DEMO_HELP =
 async function sendWelcome(env: Env, chatId: number): Promise<void> {
   await callTelegram(env, 'sendMessage', {
     chat_id: chatId,
-    text: 'BIGUNDER FM. Independent Hip-Hop Radio, 24/7.\n\nЖми «Слушать», чтобы открыть эфир.\n\nЗапиши сюда голосовое с новогодним поздравлением, и оно прозвучит в эфире. Подробнее: /greet\n\nДелаешь музыку? Отправь /demo, и твой трек может попасть в эфир.',
+    text: 'BIGUNDER FM. Independent Hip-Hop Radio, 24/7.\n\nЖми «Слушать», чтобы открыть эфир.\n\nЗапиши сюда голосовое с новогодним поздравлением, и оно прозвучит в эфире. Подробнее: /greet\n\nХочешь предложить трек? Просто отправь аудио в этот чат. Только записи, разрешённые для вещания.\n\nСвоя музыка для DEMO HOUR — /demo.',
     reply_markup: { inline_keyboard: [[{ text: 'Слушать', web_app: { url: 'https://bigunderfm.pages.dev/' } }]] },
   })
 }
@@ -266,7 +268,7 @@ async function adminIds(env: Env): Promise<number[]> {
   return results.map((r) => Number(r.telegram_user_id))
 }
 
-async function processDemoMessage(env: Env, message: TelegramMessage, audio: TelegramAudio): Promise<void> {
+async function processDemoMessage(env: Env, message: TelegramMessage, audio: TelegramAudio): Promise<void | true> {
   const chatId = message.chat.id
   const from = message.from!
   if (!audio.duration || audio.duration < DEMO_MIN_SECONDS || audio.duration > DEMO_MAX_SECONDS) {
@@ -348,6 +350,7 @@ async function processDemoMessage(env: Env, message: TelegramMessage, audio: Tel
       },
     })
   }
+  return true
 }
 
 async function handleDemoDecision(env: Env, query: any): Promise<void> {
@@ -498,44 +501,142 @@ async function handleGreetingDecision(env: Env, cb: any): Promise<void> {
   await callTelegram(env, 'editMessageReplyMarkup', { chat_id: cb.message?.chat?.id, message_id: cb.message?.message_id, reply_markup: { inline_keyboard: [] } })
 }
 
+// ---------- OPEN ROTATION: listener submissions ----------
+export const OPEN_FOLDER = 'open-rotation'
+const OPEN_HELP = 'OPEN ROTATION. Пришли трек прямо сюда как аудио (MP3, M4A или WAV, до 20 МБ). После проверки он может попасть в общий эфир. Присылай только записи, которые разрешено передавать и вещать. Своя демка — /demo.'
+const OPEN_MAX_PER_DAY = 3
+const MODE_TTL = 30 * 60_000
+type BotMode = 'demo' | 'suggest'
+function modeKey(id: number) { return 'bot_upload_mode:' + id }
+async function setUploadMode(env: Env, id: number, mode: BotMode) {
+  await env.DB.prepare('insert or replace into settings (key, value) values (?, ?)').bind(modeKey(id), mode + ':' + (Date.now() + MODE_TTL)).run()
+}
+async function clearUploadMode(env: Env, id: number) {
+  await env.DB.prepare('delete from settings where key = ?').bind(modeKey(id)).run()
+}
+async function uploadMode(env: Env, id: number): Promise<BotMode | null> {
+  const row = await env.DB.prepare('select value from settings where key = ?').bind(modeKey(id)).first<{value: string}>()
+  if (!row) return null
+  const [mode, expires] = row.value.split(':')
+  return Number(expires) > Date.now() && (mode === 'demo' || mode === 'suggest') ? mode : null
+}
+type Suggestion = { id: string; title: string; artist: string; file_path: string; telegram_file_id: string; duration_seconds: number; status: string }
+async function sendSuggestionCard(env: Env, admin: number, s: Suggestion) {
+  const caption = 'OPEN ROTATION · ПРЕДЛОЖКА\n' + s.artist + ' — ' + s.title + '\nПеред одобрением проверь право на вещание.'
+  const reply_markup = { inline_keyboard: [[{ text: 'В эфир (права есть)', callback_data: 'open:ok:' + s.id }, { text: 'Отклонить', callback_data: 'open:no:' + s.id }]] }
+  const sent = await callTelegram(env, 'sendAudio', { chat_id: admin, audio: s.telegram_file_id, caption, reply_markup }).catch(() => null)
+  if (!sent?.ok) await callTelegram(env, 'sendMessage', { chat_id: admin, text: caption + '\nАудио недоступно в Telegram. Не одобряй без прослушивания.', reply_markup: {inline_keyboard: [[{text:'Отклонить',callback_data:'open:no:'+s.id}]]} }).catch(() => null)
+}
+async function showSuggestions(env: Env, chatId: number) {
+  const rows = await env.DB.prepare("select id, title, artist, file_path, telegram_file_id, duration_seconds, status from open_submissions where status = 'pending' order by created_at limit 10").all<Suggestion>()
+  if (!rows.results.length) { await sendMessage(env, chatId, 'Предложка пуста.'); return }
+  for (const row of rows.results) await sendSuggestionCard(env, chatId, row)
+}
+function openMetadata(audio: TelegramAudio) {
+  const name = stripExtension(audio.file_name || '').trim()
+  const split = name.split(/\s+[-–—]\s+/)
+  return { title: (audio.title?.trim() || (split.length > 1 ? split.slice(1).join(' - ') : name) || 'Untitled').slice(0,120), artist: (audio.performer?.trim() || (split.length > 1 ? split[0] : '') || 'Unknown Artist').slice(0,120) }
+}
+async function processOpenSubmission(env: Env, message: TelegramMessage, audio: TelegramAudio): Promise<boolean> {
+  const chatId = message.chat.id
+  const reply = (t: string) => sendMessage(env, chatId, t)
+  const contentType = audioContentType(audio.file_name, audio.mime_type)
+  if (!contentType || !Number.isFinite(audio.duration) || audio.duration < 1 || audio.duration > 900) { await reply('Пришли трек как аудио в MP3, M4A или WAV, до 15 минут.'); return false }
+  if (audio.file_size && audio.file_size > TELEGRAM_DOWNLOAD_LIMIT) { await reply('Файл больше 20 МБ. Пришли аудио поменьше.'); return false }
+  const from = message.from!
+  const unique = audio.file_unique_id || audio.file_id
+  const duplicate = await env.DB.prepare('select 1 from open_submissions where telegram_unique_id = ?').bind(unique).first()
+  if (duplicate) { await reply('Этот трек уже был в предложке.'); return false }
+  const dayAgo = new Date(Date.now() - 86400000).toISOString()
+  const recent = await env.DB.prepare('select count(*) as n from open_submissions where tg_user_id = ? and created_at > ?').bind(from.id, dayAgo).first<{n: number}>()
+  if ((recent?.n ?? 0) >= OPEN_MAX_PER_DAY && !(await isAdmin(env, from.id))) { await reply('До трёх треков в сутки. Пришли следующий завтра.'); return false }
+  const {title, artist} = openMetadata(audio)
+  if (artist !== 'Unknown Artist' && await env.DB.prepare("select 1 from tracks where lower(trim(title))=lower(?) and lower(trim(artist))=lower(?)").bind(title,artist).first()) { await reply('Такой трек уже есть в библиотеке.'); return false }
+  const fileInfo = await callTelegram(env, 'getFile', {file_id: audio.file_id})
+  const path = fileInfo?.result?.file_path
+  if (!path || Number(fileInfo?.result?.file_size ?? 0) > TELEGRAM_DOWNLOAD_LIMIT) { await reply('Не получилось скачать аудио. Проверь размер файла.'); return false }
+  const response = await fetch('https://api.telegram.org/file/bot' + env.TELEGRAM_BOT_TOKEN + '/' + path)
+  if (!response.ok || Number(response.headers.get('content-length') ?? 0) > TELEGRAM_DOWNLOAD_LIMIT) { await reply('Не получилось скачать аудио.'); return false }
+  const bytes = await response.arrayBuffer()
+  if (!bytes.byteLength || bytes.byteLength > TELEGRAM_DOWNLOAD_LIMIT) { await reply('Не удалось принять файл. Максимум 20 МБ.'); return false }
+  const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), b=>b.toString(16).padStart(2,'0')).join('')
+  if (await env.DB.prepare('select 1 from open_submissions where sha256 = ?').bind(sha).first()) { await reply('Этот трек уже был в предложке.'); return false }
+  const id = crypto.randomUUID()
+  const ext = contentType === 'audio/mp4' ? 'm4a' : contentType === 'audio/wav' ? 'wav' : 'mp3'
+  const key = 'open-rotation/' + id + '.' + ext
+  const row: Suggestion = { id, title, artist, file_path:key, telegram_file_id:audio.file_id, duration_seconds:audio.duration, status:'pending' }
+  try {
+    await env.MEDIA.put(key, bytes, {httpMetadata:{contentType}})
+    const result = await env.DB.prepare("insert or ignore into open_submissions (id,title,artist,file_path,telegram_file_id,telegram_unique_id,sha256,duration_seconds,file_size_bytes,tg_user_id,created_at,status) select ?,?,?,?,?,?,?,?,?,?,?,'pending' where (select count(*) from open_submissions where tg_user_id=? and created_at>?) < ?").bind(id,title,artist,key,audio.file_id,unique,sha,audio.duration,bytes.byteLength,from.id,nowIso(),from.id,dayAgo,(await isAdmin(env,from.id))?1000000:OPEN_MAX_PER_DAY).run()
+    if (!result.meta.changes) { await env.MEDIA.delete(key).catch(()=>{}); await reply('Трек уже отправлен либо достигнут дневной лимит.'); return false }
+  } catch (err) {
+    await env.MEDIA.delete(key).catch(()=>{})
+    console.error('open submission failed',err)
+    await reply('Не получилось принять трек. Попробуй чуть позже.')
+    return false
+  }
+  await reply('Трек получен')
+  for (const admin of await adminIds(env)) await sendSuggestionCard(env,admin,row)
+  return true
+}
+async function handleOpenDecision(env: Env, query: any) {
+  const answer = (text: string) => callTelegram(env,'answerCallbackQuery',{callback_query_id:query.id,text})
+  if (!query.from?.id || !(await isAdmin(env,query.from.id))) { await answer('Только для админов'); return }
+  const [,action,id] = String(query.data).split(':')
+  if (!/^[0-9a-f-]{36}$/.test(id || '') || !['ok','no'].includes(action)) { await answer('Некорректное действие'); return }
+  const row = await env.DB.prepare('select id,title,artist,file_path,telegram_file_id,duration_seconds,status from open_submissions where id=?').bind(id).first<Suggestion>()
+  if (!row || row.status !== 'pending') { await answer('По этому треку уже решили'); return }
+  if (action === 'ok') {
+    if (!(await env.MEDIA.head(row.file_path))) { await answer('Аудиофайл отсутствует'); return }
+    // A transactional batch gates every insert on the still-pending record.
+    const results = await env.DB.batch([
+      env.DB.prepare("insert into tracks (id,title,artist,file_path,duration_seconds,file_size_bytes,is_enabled,created_at,kind) select id,title,artist,file_path,duration_seconds,file_size_bytes,1,?,'track' from open_submissions where id=? and status='pending'").bind(nowIso(),id),
+      env.DB.prepare("insert into playlist_items (id,track_id,position) select ?,id,(select coalesce(max(position),0)+1 from playlist_items) from open_submissions where id=? and status='pending'").bind(crypto.randomUUID(),id),
+      env.DB.prepare("insert into folder_tracks (folder_id,track_id) select ?,id from open_submissions where id=? and status='pending'").bind(OPEN_FOLDER,id),
+      env.DB.prepare("update open_submissions set status='approved',decided_at=? where id=? and status='pending'").bind(nowIso(),id)
+    ])
+    if (!results[3].meta.changes) { await answer('По этому треку уже решили'); return }
+    await answer('В основной ротации')
+  } else {
+    const changed = await env.DB.prepare("update open_submissions set status='rejected',decided_at=? where id=? and status='pending'").bind(nowIso(),id).run()
+    if (!changed.meta.changes) { await answer('По этому треку уже решили'); return }
+    await answer('Отклонено')
+    await env.MEDIA.delete(row.file_path).catch(()=>{})
+  }
+  if (query.message) await callTelegram(env,'editMessageReplyMarkup',{chat_id:query.message.chat.id,message_id:query.message.message_id,reply_markup:{inline_keyboard:[]}}).catch(()=>null)
+  if (query.message) await sendMessage(env,query.message.chat.id,(action==='ok'?'В ротации: ':'Отклонено: ')+row.artist+' — '+row.title)
+}
+
 export async function handleBotUpdate(update: any, env: Env): Promise<void> {
-  if (update?.callback_query?.data?.startsWith('greet:')) {
-    await handleGreetingDecision(env, update.callback_query)
-    return
-  }
-  if (update?.callback_query?.data?.startsWith('demo:')) {
-    await handleDemoDecision(env, update.callback_query)
-    return
-  }
+  const cb = update?.callback_query
+  if (cb?.data?.startsWith('open:')) { await handleOpenDecision(env, cb); return }
+  if (cb?.data?.startsWith('greet:')) { await handleGreetingDecision(env, cb); return }
+  if (cb?.data?.startsWith('demo:')) { await handleDemoDecision(env, cb); return }
   const message: TelegramMessage | undefined = update?.message
   if (!message?.from) return
-  if (!(await isAdmin(env, message.from.id))) {
-    // Everyone else: the open label. Private chats only.
-    if (message.chat.id !== message.from.id) return
-    if (message.voice) await processGreeting(env, message, message.voice)
-    else if (message.audio) await processDemoMessage(env, message, message.audio)
-    else if (message.document?.mime_type?.startsWith('audio/')) await sendMessage(env, message.chat.id, 'Пришли трек как аудио в mp3 или m4a, а не документом.')
-    else {
-      const text = message.text?.trim() ?? ''
-      // "Прислать демо" in the app opens the bot as /start demo; /demo works too.
-      if (/^\/start\s+demo\b/.test(text) || /^\/demo\b/.test(text)) await sendMessage(env, message.chat.id, DEMO_HELP)
-      else if (/^\/start\s+greet\b/.test(text) || /^\/greet\b/.test(text)) await sendMessage(env, message.chat.id, GREET_HELP)
-      else if (/^\/start\b/.test(text)) await sendWelcome(env, message.chat.id)
-    }
+  const id = message.from.id
+  const chatId = message.chat.id
+  const admin = await isAdmin(env,id)
+  if (chatId !== id) return
+  const command = (message.text ?? message.caption ?? '').trim().toLowerCase().replace(/^\/(\w+)@\w+/, '/$1')
+  const demoCommand = /^\/demo(?:\s|$)/.test(command) || /^\/start\s+demo(?:\s|$)/.test(command)
+  const openCommand = /^\/suggest(?:\s|$)/.test(command) || /^\/start\s+suggest(?:\s|$)/.test(command)
+  if (message.audio) {
+    const mode = demoCommand ? 'demo' : openCommand ? 'suggest' : await uploadMode(env,id)
+    if (mode === 'demo') {
+      if (await processDemoMessage(env,message,message.audio)) await clearUploadMode(env,id)
+    } else if (mode === 'suggest' || !admin) {
+      if (await processOpenSubmission(env,message,message.audio)) await clearUploadMode(env,id)
+    } else await processAudioMessage(env,message,message.audio)
     return
   }
-
-  if (message.voice) {
-    await processGreeting(env, message, message.voice)
-  } else if (message.text?.trim().toLowerCase().split('@')[0] === '/status') {
-    await sendMessage(env, message.chat.id, await buildStatusText(env))
-  } else if (message.audio) {
-    await processAudioMessage(env, message, message.audio)
-  } else if (message.document?.mime_type?.startsWith('audio/')) {
-    await sendMessage(
-      env,
-      message.chat.id,
-      '🚨 wav-подобное: Telegram прислал этот файл без длительности — бот не может его принять. Перекодируй в mp3 и перешли ещё раз.',
-    )
-  }
+  if (demoCommand) { await setUploadMode(env,id,'demo'); await sendMessage(env,chatId,DEMO_HELP); return }
+  if (openCommand) { await setUploadMode(env,id,'suggest'); await sendMessage(env,chatId,OPEN_HELP); return }
+  if (command === '/cancel') { await clearUploadMode(env,id); await sendMessage(env,chatId,'Режим отправки сброшен.'); return }
+  if (message.voice) { await processGreeting(env,message,message.voice); return }
+  if (message.document?.mime_type?.startsWith('audio/') || /\.(mp3|wav|m4a)$/i.test(message.document?.file_name ?? '')) { await sendMessage(env,chatId,'Пришли трек как аудио (музыку), не как документ: нужна длительность.'); return }
+  if (admin && command === '/status') { await sendMessage(env,chatId,await buildStatusText(env)); return }
+  if (admin && command === '/suggestions') { await showSuggestions(env,chatId); return }
+  if (/^\/start\s+greet\b/.test(command) || /^\/greet\b/.test(command)) { await sendMessage(env,chatId,GREET_HELP); return }
+  if (/^\/start\b/.test(command)) { await clearUploadMode(env,id); await sendWelcome(env,chatId); return }
 }
